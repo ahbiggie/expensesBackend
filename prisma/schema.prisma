@@ -1,0 +1,101 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+
+// 1. Enums define strict options (preventing typos like "Expence")
+enum TransactionType {
+  INCOME
+  EXPENSE
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// 2. Staff & Roles
+model StaffRole {
+  id           String        @id // "manager", "supervisor"
+  name         String
+  level        Int
+  staffMembers StaffMember[] // Inverse relation
+}
+
+model StaffMember {
+  id               String   @id @default(uuid())
+  name             String
+  email            String   @unique
+  roleId           String
+  role             StaffRole @relation(fields: [roleId], references: [id])
+  registrationDate DateTime @default(now())
+  lastActivity     DateTime @updatedAt
+  volumeSold       Float    @default(0)
+  imageUrl         String?
+}
+
+// 3. Finance Categories
+model ExpenseCategory {
+  id       String          @id // "fuel-sales", "stationery"
+  name     String
+  type     TransactionType // Maps to "income" or "expense"
+  expenses Expense[]
+}
+
+// 4. The Core Transaction/Expense Model
+model Expense {
+  id            Int             @id @default(autoincrement())
+  date          DateTime
+  beneficiary   String          // "Vendor A"
+  description   String
+  amount        Decimal         @db.Decimal(10, 2) // Precision money handling
+  type          TransactionType
+  invoiceUrl    String?         // "invoice1.pdf"
+
+  // Relations
+  categoryId    String
+  category      ExpenseCategory @relation(fields: [categoryId], references: [id])
+
+  // Link to Reimbursement (Optional: an expense might not be reimbursed yet)
+  reimbursementId String?
+  reimbursement   ReimbursementRequest? @relation(fields: [reimbursementId], references: [id])
+
+  // Link to Approval (Optional: One-to-One)
+  approvalRequest ApprovalRequest?
+}
+
+// 5. Requests
+model ReimbursementRequest {
+  id          String        @id @default(uuid())
+  requestDate DateTime      @default(now())
+  startDate   DateTime
+  endDate     DateTime
+  totalAmount Decimal       @db.Decimal(10, 2)
+  status      RequestStatus @default(PENDING)
+  notes       String?
+
+  // Relation: One Reimbursement has many Expenses
+  expenses    Expense[]
+}
+
+model ApprovalRequest {
+  id            String        @id @default(uuid())
+  requestDate   DateTime      @default(now())
+  amount        Decimal       @db.Decimal(10, 2)
+  description   String
+  status        RequestStatus @default(PENDING)
+  reason        String        // "Exceeded petty cash limit"
+
+  // Relation: One Approval is linked to One Specific Expense
+  expenseId     Int           @unique
+  expense       Expense       @relation(fields: [expenseId], references: [id])
+}
