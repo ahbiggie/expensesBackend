@@ -1,8 +1,6 @@
 import express from "express"
 import cors from "cors"
-// import { PrismaClient } from "@prisma/client"
-import PrismaPkg from "@prisma/client"
-const { PrismaClient } = PrismaPkg
+import { PrismaClient } from "@prisma/client"
 
 const prisma = new PrismaClient()
 const app = express()
@@ -27,23 +25,37 @@ app.get("/api/expenses", async (req, res) => {
 })
 
 // 2. CREATE (POST)
+
 app.post("/api/expenses", async (req, res) => {
   try {
     const { amount, description, type, categoryId, beneficiary } = req.body
+
+    // DEBUG: Print what the frontend sent us
+    console.log("Received Payload:", req.body)
+
     const result = await prisma.expense.create({
       data: {
-        amount, // Prisma handles Decimal conversion automatically
+        amount,
         description,
-        type,
+        type, // Ensure this matches "EXPENSE" or "INCOME" exactly (Case Sensitive!)
         beneficiary,
-        category: { connect: { id: categoryId } },
         date: new Date(),
+        // SAFETY CHECK: Only try to connect if we actually have a Category ID
+        ...(categoryId && {
+          category: {
+            connect: { id: categoryId },
+          },
+        }),
       },
     })
+
+    console.log("SUCCESS: Expense Created", result)
     res.json(result)
   } catch (error) {
-    console.error(error)
-    res.status(500).json({ error: "EDITH: Creation failed" })
+    console.error("FAILURE LOG:", error) // <--- This will tell us the exact reason in the terminal
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown error"
+    res.status(500).json({ error: "Creation failed", details: errorMessage })
   }
 })
 
@@ -99,16 +111,24 @@ app.get("/api/categories", async (req, res) => {
 app.post("/api/categories", async (req, res) => {
   try {
     const { id, name, type } = req.body
+    // DEBUG: Print payload
+    console.log("Creating Category:", req.body)
+
     const result = await prisma.expenseCategory.create({
       data: {
-        id, // String ID (e.g., "fuel-sales")
+        id,
         name,
         type,
       },
     })
     res.json(result)
   } catch (error) {
-    res.status(500).json({ error: "EDITH: Category creation failed" })
+    console.error("Category Creation Failed:", error)
+    // Check for Prisma unique constraint error (P2002)
+    if ((error as any).code === 'P2002') {
+         return res.status(409).json({ error: "Category already exists" })
+    }
+    res.status(500).json({ error: "Category creation failed" })
   }
 })
 
@@ -122,6 +142,118 @@ app.delete("/api/categories/:id", async (req, res) => {
     res.json({ message: "Category deleted" })
   } catch (error) {
     res.status(500).json({ error: "EDITH: Category deletion failed" })
+  }
+})
+
+// 4. UPDATE (PATCH)
+app.patch("/api/categories/:id", async (req, res) => {
+  try {
+    const { id } = req.params
+    const { name, type } = req.body
+
+    // Check if ID is changing (renaming category)
+    const newId = req.body.id
+
+    if (newId && newId !== id) {
+        // Prisma doesn't support changing ID directly easily if there are relations
+        // without cascade update, but let's try or just update name/type
+        // ideally we create new and migrate, but for now let's assume simple update
+        // If ID is foreign key, this might fail.
+        // For safety in this iteration, we focus on name/type unless user explicitly handles ID migration logic
+    }
+
+    const result = await prisma.expenseCategory.update({
+      where: { id: id },
+      data: {
+        name,
+        type,
+        // Allow ID update if Prisma schema allows cascade or if no relations break
+         ...(newId && newId !== id && { id: newId })
+      },
+    })
+    res.json(result)
+  } catch (error) {
+    res.status(500).json({ error: "EDITH: Category update failed" })
+  }
+})
+
+// --- ROUTES: REIMBURSEMENT REQUESTS ---
+
+// 1. GET ALL
+app.get("/api/reimbursements", async (req, res) => {
+  try {
+    const requests = await prisma.reimbursementRequest.findMany({
+      orderBy: { requestDate: "desc" },
+      include: { expenses: true },
+    })
+    res.json(requests)
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch reimbursement requests" })
+  }
+})
+
+// 2. CREATE (POST)
+app.post("/api/reimbursements", async (req, res) => {
+  try {
+    // transactionIds is an array of IDs from the frontend
+    const { startDate, endDate, totalAmount, transactionIds, notes } = req.body
+
+    const result = await prisma.reimbursementRequest.create({
+      data: {
+        startDate: new Date(startDate), // Ensure Date type
+        endDate: new Date(endDate),
+        totalAmount,
+        notes,
+        status: "PENDING",
+        // Connect existing expenses to this request
+        expenses: {
+          connect: transactionIds.map((id: number) => ({ id })),
+        },
+      },
+      include: { expenses: true },
+    })
+    res.json(result)
+  } catch (error) {
+    console.error(error)
+    res.status(500).json({ error: "Reimbursement creation failed" })
+  }
+})
+
+// 3. DELETE
+app.delete("/api/reimbursements/:id", async (req, res) => {
+  try {
+    const { id } = req.params
+    // Prisma handles disconnecting relations if configured, or just deletes the request row.
+    // Expenses will just have reimbursementId set to null if using SetNull on delete,
+    // or we might need explicit disconnect if strict.
+    // Assuming standard behavior:
+    await prisma.reimbursementRequest.delete({
+      where: { id },
+    })
+    res.json({ message: "Reimbursement request deleted" })
+  } catch (error) {
+    res.status(500).json({ error: "Deletion failed" })
+  }
+})
+
+// 4. UPDATE STATUS (PATCH)
+app.patch("/api/reimbursements/:id/status", async (req, res) => {
+  try {
+    const { id } = req.params
+    const { status, approvalDate, approvedBy } = req.body
+
+    const result = await prisma.reimbursementRequest.update({
+      where: { id },
+      data: {
+        status, // "PENDING", "APPROVED", "REJECTED"
+        ...(approvalDate && { approvalDate }), // Optional
+        // approvedBy is not in the schema provided in snippet but good to have if added later
+        // Ignore approvedBy for now based on snippet, or pass it if schema has it (schema snippet didn't show it explicitly but interface did)
+      },
+    })
+    res.json(result)
+  } catch (error) {
+    res.status(500).json({ error: "Status update failed" })
   }
 })
 

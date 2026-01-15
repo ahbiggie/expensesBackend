@@ -2,16 +2,14 @@
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
 generator client {
-  provider = "prisma-client"
-  output   = "../generated/prisma"
+  provider = "prisma-client-js"
 }
 
 datasource db {
   provider = "postgresql"
+    url      = env("DATABASE_URL")
 }
 
-
-// 1. Enums define strict options (preventing typos like "Expence")
 enum TransactionType {
   INCOME
   EXPENSE
@@ -45,9 +43,9 @@ model StaffMember {
 
 // 3. Finance Categories
 model ExpenseCategory {
-  id       String          @id // "fuel-sales", "stationery"
-  name     String
-  type     TransactionType // Maps to "income" or "expense"
+  id    String @id @default(uuid())
+  name  String
+  type  String
   expenses Expense[]
 }
 
